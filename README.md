@@ -89,20 +89,20 @@ Built with [Rust](https://www.rust-lang.org) and [Iced](https://iced.rs).
 **Polish**
 - [ ] Fix icon being cut off on macOS
 - [ ] Sort library (alphabetical, rating, status, date)
+- [ ] Search library
 
 **Settings**
-- [ ] Settings page
-- [ ] Theme changer
+- [x] Settings page
+- [x] Theme changer
 
 **Library format v2**
-- [ ] Per-entry timestamps and soft deletes (for sync)
-- [ ] Automatic migration from v1 libraries (with a backup)
+- [x] Per-entry timestamps and soft deletes (for sync)
+- [x] Automatic migration from v1 libraries (with a backup)
 - [ ] Library export/import (import merges into your existing library)
 
 **Sync**
-- [ ] Choose where your library is stored (put it in a Google Drive, Dropbox, OneDrive, or iCloud folder to sync between computers)
-- [ ] Automatically merge changes from other computers
-- [ ] Detect and merge conflict copies created by sync apps
+- [x] Choose where your library is stored (put it in a Google Drive, Dropbox, OneDrive, or iCloud folder to sync between computers)
+- [x] Automatically merge changes from other computers
 
 **Artwork**
 - [ ] Add game artwork (user upload)
