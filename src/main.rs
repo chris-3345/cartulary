@@ -4,6 +4,7 @@
 mod constants;
 mod game;
 mod icon;
+mod merge;
 mod message;
 mod storage;
 mod ui;
@@ -15,12 +16,55 @@ use iced::{Element, Fill, Font, Size, Task, padding, window};
 use crate::constants::APP_ID;
 
 use crate::constants::{CREDITS, ICON_FONT, TITLE_FONT};
-use crate::game::{GameEntry, Platform, Rating, Status, Store};
+use crate::game::{GameEntry, Platform, Rating, Status, Store, Tombstone};
+use crate::merge::merge;
 use crate::message::{AppState, EntryDraft, FieldEdit, Message, Page};
-use crate::storage::{load_entries, load_settings, save_entries, save_settings};
+use crate::storage::{
+    load_entries, load_library, load_settings, save_entries, save_library, save_settings,
+    secondary_library_path,
+};
 use crate::ui::{page_content, sidebar};
 
 // Helper functions ==========================
+
+/// Merges secondary library into the main one & saves the result to both places (does nothing if secondary folder isn't set)
+fn sync_secondary(state: &mut AppState) -> Result<(), String> {
+    let Some(folder) = state.settings.secondary_folder.clone() else {
+        return Ok(()); // no secondary folder
+    };
+
+    // Don't try to recreate a folder that's missing (for example an unplugged drive)
+    if !folder.is_dir() {
+        return Err(format!(
+            "The secondary folder ({}) isn't available so it wasn't synced (main library still saved)",
+            folder.display()
+        ));
+    }
+
+    let path = secondary_library_path(&folder);
+
+    // Load secondary library
+    let secondary =
+        load_library(&path).map_err(|e| format!("Couldn't read {}: {e}", path.display()))?;
+
+    // Load main & merge
+    let main = (
+        std::mem::take(&mut state.games),
+        std::mem::take(&mut state.deleted),
+    );
+
+    let (games, deleted) = merge(main, secondary);
+    state.games = games;
+    state.deleted = deleted;
+
+    // Save to main & secondary libraries
+    save_entries(&state.games, &state.deleted)
+        .map_err(|e| format!("Couldn't save your library: {e}"))?;
+    save_library(&path, &state.games, &state.deleted)
+        .map_err(|e| format!("Couldn't save to {}: {e}", path.display()))?;
+
+    Ok(())
+}
 
 /// Formats a String like 20260408 into 2026-04-08
 fn format_date_input(raw: &str) -> String {
@@ -134,14 +178,25 @@ fn update(state: &mut AppState, message: Message) -> iced::Task<Message> {
             // Swap in the new one but keep the old one in case the saving fales
             let old = std::mem::replace(&mut state.games[index], updated);
 
-            match save_entries(&state.games) {
+            match save_entries(&state.games, &state.deleted) {
                 Ok(()) => state.edit_error = None,
                 Err(e) => {
                     state.games[index] = old;
                     state.edit_error = Some(format!("Couldn't save: {e}"));
+                    return Task::none(); // main save failed, don't sync
                 }
             }
 
+            if let Err(msg) = sync_secondary(state) {
+                return Task::perform(
+                    rfd::AsyncMessageDialog::new()
+                        .set_level(rfd::MessageLevel::Error)
+                        .set_title("Sync problem")
+                        .set_description(msg)
+                        .show(),
+                    |_| Message::Unused,
+                );
+            }
             Task::none()
         }
         Message::RevertEdit(id) => {
@@ -152,24 +207,35 @@ fn update(state: &mut AppState, message: Message) -> iced::Task<Message> {
             Task::none()
         }
         Message::CreateEntry => {
-            match state.draft.to_entry() {
-                Ok(entry) => {
-                    state.games.push(entry);
-                    match save_entries(&state.games) {
-                        Ok(()) => {
-                            state.draft = EntryDraft::default();
-                            state.page = Page::Library;
-                            state.create_error = None;
-                        }
-                        Err(e) => {
-                            state.games.pop();
-                            state.create_error = Some(format!("Couldn't save: {e}"));
-                        }
-                    }
-                }
+            let entry = match state.draft.to_entry() {
+                Ok(entry) => entry,
                 Err(msg) => {
                     state.create_error = Some(format!("Couldn't save: {msg}"));
+                    return Task::none();
                 }
+            };
+
+            state.games.push(entry);
+
+            if let Err(e) = save_entries(&state.games, &state.deleted) {
+                state.games.pop();
+                state.create_error = Some(format!("Couldn't save: {e}"));
+                return Task::none(); // main save failed, don't sync
+            }
+
+            state.draft = EntryDraft::default();
+            state.page = Page::Library;
+            state.create_error = None;
+
+            if let Err(msg) = sync_secondary(state) {
+                return Task::perform(
+                    rfd::AsyncMessageDialog::new()
+                        .set_level(rfd::MessageLevel::Error)
+                        .set_title("Sync problem")
+                        .set_description(msg)
+                        .show(),
+                    |_| Message::Unused,
+                );
             }
 
             Task::none()
@@ -202,10 +268,15 @@ fn update(state: &mut AppState, message: Message) -> iced::Task<Message> {
 
             // Keep it as a variable in case saving fails
             let entry = state.games.remove(index);
+            state.deleted.push(Tombstone {
+                id,
+                deleted_at: chrono::Utc::now(),
+            });
 
-            match save_entries(&state.games) {
+            match save_entries(&state.games, &state.deleted) {
                 Ok(()) => state.page = Page::Library,
                 Err(e) => {
+                    state.deleted.pop();
                     state.games.insert(index, entry);
                     return Task::perform(
                         rfd::AsyncMessageDialog::new()
@@ -216,6 +287,16 @@ fn update(state: &mut AppState, message: Message) -> iced::Task<Message> {
                         |_| Message::Unused,
                     );
                 }
+            }
+            if let Err(msg) = sync_secondary(state) {
+                return Task::perform(
+                    rfd::AsyncMessageDialog::new()
+                        .set_level(rfd::MessageLevel::Error)
+                        .set_title("Sync problem")
+                        .set_description(msg)
+                        .show(),
+                    |_| Message::Unused,
+                );
             }
 
             Task::none()
@@ -237,6 +318,17 @@ fn update(state: &mut AppState, message: Message) -> iced::Task<Message> {
                         .set_level(rfd::MessageLevel::Error)
                         .set_title("Couldn't save settings")
                         .set_description(format!("Couldn't save: {e}"))
+                        .show(),
+                    |_| Message::Unused,
+                );
+            }
+
+            if let Err(msg) = sync_secondary(state) {
+                return Task::perform(
+                    rfd::AsyncMessageDialog::new()
+                        .set_level(rfd::MessageLevel::Error)
+                        .set_title("Sync problem")
+                        .set_description(msg)
                         .show(),
                     |_| Message::Unused,
                 );
@@ -308,17 +400,6 @@ fn window_settings() -> window::Settings {
 }
 
 fn new() -> AppState {
-    let games = match load_entries() {
-        Ok(games) => games,
-        Err(e) => {
-            rfd::MessageDialog::new()
-                .set_level(rfd::MessageLevel::Error)
-                .set_title("Cartulary")
-                .set_description(format!("Couldn't load your library: {e}"))
-                .show();
-            std::process::exit(1);
-        }
-    };
     let (settings, settings_warning) = load_settings();
 
     if let Some(warning) = &settings_warning {
@@ -335,8 +416,21 @@ fn new() -> AppState {
         .cloned()
         .unwrap_or(iced::Theme::Nord); // name not recognized (typo, hand-edited file, etc.)
 
-    AppState {
+    let (games, deleted) = match load_entries() {
+        Ok(lib) => lib,
+        Err(e) => {
+            rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Error)
+                .set_title("Cartulary")
+                .set_description(format!("Couldn't load your library: {e}"))
+                .show();
+            std::process::exit(1);
+        }
+    };
+
+    let mut state = AppState {
         games,
+        deleted,
         page: Page::Library,
         credits: text_editor::Content::with_text(CREDITS),
         draft: EntryDraft::default(),
@@ -345,7 +439,17 @@ fn new() -> AppState {
         edit_error: None,
         settings,
         theme,
+    };
+
+    if let Err(msg) = sync_secondary(&mut state) {
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Warning)
+            .set_title("Cartulary")
+            .set_description(msg)
+            .show();
     }
+
+    state
 }
 
 fn main() -> iced::Result {

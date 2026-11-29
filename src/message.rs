@@ -3,10 +3,12 @@ use iced::widget::text_editor;
 use std::path::PathBuf;
 use uuid::Uuid;
 
+use crate::game::Tombstone;
 use crate::{GameEntry, Platform, Rating, Status, Store, storage::Settings};
 
 pub struct AppState {
     pub games: Vec<GameEntry>,
+    pub deleted: Vec<Tombstone>,
     pub page: Page,
     pub credits: text_editor::Content,
     pub draft: EntryDraft,
@@ -122,6 +124,7 @@ impl EntryDraft {
             date_finished,
             notes,
             status,
+            updated_at: chrono::Utc::now(),
         })
     }
 

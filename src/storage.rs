@@ -1,6 +1,6 @@
 // Handles saving/loading/serializing into/from JSON
 
-use crate::game::GameEntry;
+use crate::game::{GameEntry, Tombstone};
 
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,7 @@ const FORMAT_VERSION: u32 = 1;
 struct LibraryFileOut<'a> {
     format_version: u32,
     games: &'a [GameEntry],
+    deleted: &'a [Tombstone],
 }
 
 /// What's read (games become app state so we own)
@@ -24,6 +25,8 @@ struct LibraryFileOut<'a> {
 struct LibraryFileIn {
     format_version: u32,
     games: Vec<GameEntry>,
+    #[serde(default)] // older files don't have this; treat as empty
+    deleted: Vec<Tombstone>,
 }
 
 /// Settings for the app
@@ -59,6 +62,11 @@ fn get_library_path() -> Option<PathBuf> {
 
 fn get_settings_path() -> Option<PathBuf> {
     Some(get_app_data_dir()?.join("settings.json"))
+}
+
+/// Where the duplicate library lives inside the secondary folder
+pub fn secondary_library_path(folder: &Path) -> PathBuf {
+    folder.join("library.json")
 }
 
 /// Saves the Settings struct to DATA_DIR/settings.json
@@ -131,38 +139,48 @@ pub fn load_settings() -> (Settings, Option<String>) {
     }
 }
 
-/// Saves a slice of game entries atomically to `DATA_DIR/library.json` (writes to a tmp file first)
-pub fn save_entries(entries: &[GameEntry]) -> Result<(), Box<dyn std::error::Error>> {
-    let path = get_library_path().ok_or("couldn't find app data dir")?;
+/// Saves game entries and tombstones atomically to `path` (writes to a tmp file first)
+pub fn save_library(
+    path: &Path,
+    entries: &[GameEntry],
+    deleted: &[Tombstone],
+) -> Result<(), Box<dyn std::error::Error>> {
     let tmp_path = path.with_extension("json.tmp");
 
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
 
-    // Write to the tmp file
     {
         let file = File::create(&tmp_path)?;
         let mut writer = BufWriter::new(&file);
         let file_data = LibraryFileOut {
             format_version: FORMAT_VERSION,
             games: entries,
+            deleted,
         };
         serde_json::to_writer_pretty(&mut writer, &file_data)?;
         writer.flush()?;
         file.sync_all()?;
     }
 
-    // Rename atomically so nothing gets corrupted
-    fs::rename(tmp_path, path)?;
-
+    fs::rename(&tmp_path, path)?;
     Ok(())
 }
 
-/// Loads game entries
-pub fn load_entries() -> Result<Vec<GameEntry>, Box<dyn std::error::Error>> {
+/// Saves to the primary library in the app data folder
+pub fn save_entries(
+    entries: &[GameEntry],
+    deleted: &[Tombstone],
+) -> Result<(), Box<dyn std::error::Error>> {
     let path = get_library_path().ok_or("couldn't find app data dir")?;
+    save_library(&path, entries, deleted)
+}
 
+/// Loads game entries
+pub fn load_library(
+    path: &Path,
+) -> Result<(Vec<GameEntry>, Vec<Tombstone>), Box<dyn std::error::Error>> {
     let contents = match fs::read_to_string(&path) {
         // Read OK
         Ok(s) => s,
@@ -170,7 +188,7 @@ pub fn load_entries() -> Result<Vec<GameEntry>, Box<dyn std::error::Error>> {
         // Doesn't exist; return an empty library
         // Library will be created on first save
         Err(e) if e.kind() == ErrorKind::NotFound => {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         }
 
         // Couldn't read
@@ -179,7 +197,7 @@ pub fn load_entries() -> Result<Vec<GameEntry>, Box<dyn std::error::Error>> {
 
     // Empty/whitespace only
     if contents.trim().is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
 
     match serde_json::from_str::<LibraryFileIn>(&contents) {
@@ -189,13 +207,14 @@ pub fn load_entries() -> Result<Vec<GameEntry>, Box<dyn std::error::Error>> {
         )
         .into()),
 
-        Ok(file) => Ok(file.games),
+        Ok(file) => Ok((file.games, file.deleted)),
 
         // Not valid JSON at all
         Err(e) if e.is_syntax() || e.is_eof() => {
             let name = rename_bad_lib(&path)?;
             Err(format!(
-                "library.json is malformed: {}. Renamed to {}. Reload Cartulary to start a new library, or fix the old one and rename it back to library.json.",
+                "{} is malformed: {}. Renamed to {}. Reload Cartulary to start a new library, or fix the old one and rename it back to library.json.",
+                path.display(),
                 e,
                 name.display()
             )
@@ -206,13 +225,20 @@ pub fn load_entries() -> Result<Vec<GameEntry>, Box<dyn std::error::Error>> {
         Err(e) => {
             let name = rename_bad_lib(&path)?;
             Err(format!(
-                "library.json doesn't match the expected format: {}. Renamed to {}. Reload Cartulary to start a new library, or fix the old one and rename it back to library.json.",
+                "{} doesn't match the expected format: {}. Renamed to {}. Reload Cartulary to start a new library, or fix the old one and rename it back to library.json.",
+                path.display(),
                 e,
                 name.display()
             )
             .into())
         }
     }
+}
+
+/// Loads the primary library from the app data folder
+pub fn load_entries() -> Result<(Vec<GameEntry>, Vec<Tombstone>), Box<dyn std::error::Error>> {
+    let path = get_library_path().ok_or("couldn't find app data dir")?;
+    load_library(&path)
 }
 
 /// Moves a bad library.json aside so it isn't lost, returns the new filename

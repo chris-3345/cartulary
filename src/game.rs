@@ -1,7 +1,7 @@
 // Holds structs and enums used by Cartulary
 // for game entries
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -184,6 +184,12 @@ impl std::fmt::Display for Rating {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Tombstone {
+    pub id: Uuid,
+    pub deleted_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GameEntry {
     pub id: Uuid,
     pub title: String,
@@ -195,4 +201,13 @@ pub struct GameEntry {
     pub date_finished: Option<NaiveDate>,
     pub notes: String,
     pub status: Status,
+
+    // Used to pick a winner when merging with the secondary folder
+    #[serde(default = "epoch")]
+    pub updated_at: DateTime<Utc>,
+}
+
+// Fallback for entries saved before updated_at existed
+fn epoch() -> DateTime<Utc> {
+    DateTime::UNIX_EPOCH
 }
