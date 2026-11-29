@@ -30,7 +30,7 @@ GNU Affero General Public License v3.0 or later
 ================================================================================
 
 Used by:
-  - cartulary 0.1.0
+  - cartulary 0.2.0
 
                     GNU AFFERO GENERAL PUBLIC LICENSE
                        Version 3, 19 November 2007
