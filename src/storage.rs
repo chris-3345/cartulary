@@ -69,7 +69,7 @@ pub fn secondary_library_path(folder: &Path) -> PathBuf {
     folder.join("library.json")
 }
 
-/// Saves the Settings struct to DATA_DIR/settings.json
+/// Saves the Settings struct to `DATA_DIR/settings.json`
 pub fn save_settings(settings: &Settings) -> Result<(), Box<dyn std::error::Error>> {
     let path = get_settings_path().ok_or("couldn't find settings file")?;
     let tmp_path = path.with_extension("json.tmp");
@@ -181,7 +181,7 @@ pub fn save_entries(
 pub fn load_library(
     path: &Path,
 ) -> Result<(Vec<GameEntry>, Vec<Tombstone>), Box<dyn std::error::Error>> {
-    let contents = match fs::read_to_string(&path) {
+    let contents = match fs::read_to_string(path) {
         // Read OK
         Ok(s) => s,
 
@@ -211,7 +211,7 @@ pub fn load_library(
 
         // Not valid JSON at all
         Err(e) if e.is_syntax() || e.is_eof() => {
-            let name = rename_bad_lib(&path)?;
+            let name = rename_bad_lib(path)?;
             Err(format!(
                 "{} is malformed: {}. Renamed to {}. Reload Cartulary to start a new library, or fix the old one and rename it back to library.json.",
                 path.display(),
@@ -223,7 +223,7 @@ pub fn load_library(
 
         // Not valid structure
         Err(e) => {
-            let name = rename_bad_lib(&path)?;
+            let name = rename_bad_lib(path)?;
             Err(format!(
                 "{} doesn't match the expected format: {}. Renamed to {}. Reload Cartulary to start a new library, or fix the old one and rename it back to library.json.",
                 path.display(),

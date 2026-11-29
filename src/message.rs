@@ -1,5 +1,6 @@
 use chrono::NaiveDate;
-use iced::widget::text_editor;
+use iced::Task;
+use iced::widget::{operation, text_editor};
 use std::path::PathBuf;
 use uuid::Uuid;
 
@@ -144,6 +145,64 @@ impl EntryDraft {
             notes: text_editor::Content::with_text(&game.notes),
         }
     }
+
+    pub fn apply(&mut self, field_edit: FieldEdit) -> Task<Message> {
+        match field_edit {
+            FieldEdit::Title(new_title) => {
+                self.title = new_title;
+                Task::none()
+            }
+            FieldEdit::Year(new_year) => {
+                // If it's not a number then ignore the message
+                if new_year.chars().all(|c| c.is_ascii_digit()) && new_year.len() <= 4 {
+                    self.year = new_year;
+                }
+                Task::none()
+            }
+            FieldEdit::Status(new_status) => {
+                self.status = new_status;
+                Task::none()
+            }
+            FieldEdit::Rating(new_rating) => {
+                self.rating = new_rating;
+                Task::none()
+            }
+            FieldEdit::Platform(new_platform) => {
+                self.platform = new_platform;
+                Task::none()
+            }
+            FieldEdit::Store(new_store) => {
+                self.store = new_store;
+                Task::none()
+            }
+            FieldEdit::DateStarted(new_date) => {
+                self.date_started = format_date_input(&new_date);
+                operation::move_cursor_to_end("date_started")
+            }
+            FieldEdit::DateFinished(new_date) => {
+                self.date_finished = format_date_input(&new_date);
+                operation::move_cursor_to_end("date_finished")
+            }
+            FieldEdit::Notes(action) => {
+                self.notes.perform(action);
+                Task::none()
+            }
+        }
+    }
+}
+
+fn format_date_input(raw: &str) -> String {
+    let digits: String = raw.chars().filter(char::is_ascii_digit).take(8).collect();
+
+    let mut formatted = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i == 4 || i == 6 {
+            formatted.push('-');
+        }
+        formatted.push(c);
+    }
+
+    formatted
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

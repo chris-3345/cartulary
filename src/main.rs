@@ -7,9 +7,10 @@ mod icon;
 mod merge;
 mod message;
 mod storage;
+mod sync;
 mod ui;
 
-use iced::widget::{container, operation, row, text_editor};
+use iced::widget::{container, row, text_editor};
 use iced::{Element, Fill, Font, Size, Task, padding, window};
 
 #[cfg(target_os = "linux")]
@@ -17,114 +18,10 @@ use crate::constants::APP_ID;
 
 use crate::constants::{CREDITS, ICON_FONT, TITLE_FONT};
 use crate::game::{GameEntry, Platform, Rating, Status, Store, Tombstone};
-use crate::merge::merge;
-use crate::message::{AppState, EntryDraft, FieldEdit, Message, Page};
-use crate::storage::{
-    load_entries, load_library, load_settings, save_entries, save_library, save_settings,
-    secondary_library_path,
-};
+use crate::message::{AppState, EntryDraft, Message, Page};
+use crate::storage::{load_entries, load_settings, save_entries, save_settings};
+use crate::sync::sync_secondary;
 use crate::ui::{page_content, sidebar};
-
-// Helper functions ==========================
-
-/// Merges secondary library into the main one & saves the result to both places (does nothing if secondary folder isn't set)
-fn sync_secondary(state: &mut AppState) -> Result<(), String> {
-    let Some(folder) = state.settings.secondary_folder.clone() else {
-        return Ok(()); // no secondary folder
-    };
-
-    // Don't try to recreate a folder that's missing (for example an unplugged drive)
-    if !folder.is_dir() {
-        return Err(format!(
-            "The secondary folder ({}) isn't available so it wasn't synced (main library still saved)",
-            folder.display()
-        ));
-    }
-
-    let path = secondary_library_path(&folder);
-
-    // Load secondary library
-    let secondary =
-        load_library(&path).map_err(|e| format!("Couldn't read {}: {e}", path.display()))?;
-
-    // Load main & merge
-    let main = (
-        std::mem::take(&mut state.games),
-        std::mem::take(&mut state.deleted),
-    );
-
-    let (games, deleted) = merge(main, secondary);
-    state.games = games;
-    state.deleted = deleted;
-
-    // Save to main & secondary libraries
-    save_entries(&state.games, &state.deleted)
-        .map_err(|e| format!("Couldn't save your library: {e}"))?;
-    save_library(&path, &state.games, &state.deleted)
-        .map_err(|e| format!("Couldn't save to {}: {e}", path.display()))?;
-
-    Ok(())
-}
-
-/// Formats a String like 20260408 into 2026-04-08
-fn format_date_input(raw: &str) -> String {
-    let digits: String = raw.chars().filter(char::is_ascii_digit).take(8).collect();
-
-    let mut formatted = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i == 4 || i == 6 {
-            formatted.push('-');
-        }
-        formatted.push(c);
-    }
-
-    formatted
-}
-
-/// Applies a single field edit to a draft (used by both Create and Edit pages).
-fn apply_edit(draft: &mut EntryDraft, field_edit: FieldEdit) -> Task<Message> {
-    match field_edit {
-        FieldEdit::Title(new_title) => {
-            draft.title = new_title;
-            Task::none()
-        }
-        FieldEdit::Year(new_year) => {
-            // If it's not a number then ignore the message
-            if new_year.chars().all(|c| c.is_ascii_digit()) && new_year.len() <= 4 {
-                draft.year = new_year;
-            }
-            Task::none()
-        }
-        FieldEdit::Status(new_status) => {
-            draft.status = new_status;
-            Task::none()
-        }
-        FieldEdit::Rating(new_rating) => {
-            draft.rating = new_rating;
-            Task::none()
-        }
-        FieldEdit::Platform(new_platform) => {
-            draft.platform = new_platform;
-            Task::none()
-        }
-        FieldEdit::Store(new_store) => {
-            draft.store = new_store;
-            Task::none()
-        }
-        FieldEdit::DateStarted(new_date) => {
-            draft.date_started = format_date_input(&new_date);
-            operation::move_cursor_to_end("date_started")
-        }
-        FieldEdit::DateFinished(new_date) => {
-            draft.date_finished = format_date_input(&new_date);
-            operation::move_cursor_to_end("date_finished")
-        }
-        FieldEdit::Notes(action) => {
-            draft.notes.perform(action);
-            Task::none()
-        }
-    }
-}
 
 // Iced update & view ==========================
 
@@ -157,8 +54,8 @@ fn update(state: &mut AppState, message: Message) -> iced::Task<Message> {
             Task::none()
         }
         // Edit/create/delete messages
-        Message::EditDraft(edit) => apply_edit(&mut state.draft, edit),
-        Message::EditDetail(edit) => apply_edit(&mut state.edit_draft, edit),
+        Message::EditDraft(edit) => state.draft.apply(edit),
+        Message::EditDetail(edit) => state.edit_draft.apply(edit),
         Message::SaveEdit(id) => {
             // Build updated entry
             let mut updated = match state.edit_draft.to_entry() {
