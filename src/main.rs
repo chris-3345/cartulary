@@ -16,7 +16,7 @@ use iced::{Element, Fill, Font, Size, Task, padding, window};
 #[cfg(target_os = "linux")]
 use crate::constants::APP_ID;
 
-use crate::constants::{CREDITS, ICON_FONT, TITLE_FONT};
+use crate::constants::CREDITS;
 use crate::game::{GameEntry, Platform, Rating, Status, Store, Tombstone};
 use crate::message::{AppState, EntryDraft, Message, Page};
 use crate::storage::{load_entries, load_settings, save_entries, save_settings};
