@@ -278,7 +278,7 @@ fn edit_page(state: &AppState, id: uuid::Uuid) -> Element<'_, Message> {
                         Message::EditDetail(FieldEdit::Status(s))
                     })
                     .width(Fill),
-                    rating_picker(state.draft.rating, |r| Message::EditDetail(
+                    rating_picker(draft.rating, |r| Message::EditDetail(
                         FieldEdit::Rating(r)
                     )),
                     pick_list(&Platform::ALL[..], Some(draft.platform), |p| {
