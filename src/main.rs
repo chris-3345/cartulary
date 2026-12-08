@@ -72,7 +72,7 @@ fn update(state: &mut AppState, message: Message) -> iced::Task<Message> {
                 return Task::none();
             };
 
-            // Swap in the new one but keep the old one in case the saving fales
+            // Swap in the new one but keep the old one in case the saving fails
             let old = std::mem::replace(&mut state.games[index], updated);
 
             match save_entries(&state.games, &state.deleted) {
